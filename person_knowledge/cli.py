@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from .core import WikiStorage, WikiConfig, SourceManager
-from .wiki import PageManager
+from .wiki import PageManager, IndexManager, LogManager
 
 
 @click.group()
@@ -478,6 +478,78 @@ def page_update_cmd(name: str, sources: Optional[str], related: Optional[str], p
 
     except ValueError as e:
         click.echo(f"Error: {e}")
+
+
+# Index management commands
+@main.command("index-update")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def index_update_cmd(path: str) -> None:
+    """Update the wiki index.md file."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = IndexManager(wiki_path)
+    manager.update()
+
+    click.echo("Index updated.")
+    stats = manager.get_stats()
+    click.echo(f"  Pages: {stats['pages']}")
+    click.echo(f"  Sources: {stats['sources']}")
+
+
+@main.command("index-stats")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def index_stats_cmd(path: str) -> None:
+    """Show wiki statistics."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = IndexManager(wiki_path)
+    stats = manager.get_stats()
+
+    click.echo("Wiki Statistics:")
+    click.echo(f"  Total pages: {stats['pages']}")
+    click.echo(f"  Total sources: {stats['sources']}")
+    click.echo(f"  Entities: {stats['entities']}")
+    click.echo(f"    People: {stats['people']}")
+    click.echo(f"    Concepts: {stats['concepts']}")
+    click.echo(f"    Organizations: {stats['organizations']}")
+    click.echo(f"    Places: {stats['places']}")
+    click.echo(f"  Topics: {stats['topics']}")
+    click.echo(f"  Comparisons: {stats['comparisons']}")
+
+
+# Log management commands
+@main.command("log-view")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--limit", "-l", default=10, help="Number of recent entries to show")
+def log_view_cmd(path: str, limit: int) -> None:
+    """View recent log entries."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = LogManager(wiki_path)
+    entries = manager.get_recent_entries(limit)
+
+    if not entries:
+        click.echo("No log entries yet.")
+        return
+
+    click.echo(f"Recent log entries ({len(entries)}):")
+    for entry in entries:
+        click.echo(f"  {entry}")
 
 
 if __name__ == "__main__":

@@ -110,11 +110,32 @@ class PageManager:
         "comparison": "comparisons",
     }
 
-    def __init__(self, wiki_path: Path):
+    def __init__(self, wiki_path: Path, auto_update_index: bool = True, auto_log: bool = True):
         self.wiki_path = wiki_path
         self.wiki_content_path = wiki_path / "wiki"
         self.registry = PageRegistry(wiki_path)
         self.source_registry = SourceRegistry(wiki_path)
+        self.auto_update_index = auto_update_index
+        self.auto_log = auto_log
+        # Lazy load index and log managers
+        self._index_manager = None
+        self._log_manager = None
+
+    @property
+    def index_manager(self):
+        """Lazy load IndexManager."""
+        if self._index_manager is None:
+            from .index import IndexManager
+            self._index_manager = IndexManager(self.wiki_path)
+        return self._index_manager
+
+    @property
+    def log_manager(self):
+        """Lazy load LogManager."""
+        if self._log_manager is None:
+            from .log import LogManager
+            self._log_manager = LogManager(self.wiki_path)
+        return self._log_manager
 
     def slugify(self, text: str) -> str:
         """Convert text to URL-safe slug."""
@@ -205,6 +226,16 @@ class PageManager:
         # Add to registry
         self.registry.add(page)
 
+        # Auto-update index and log
+        if self.auto_update_index:
+            self.index_manager.update()
+        if self.auto_log:
+            self.log_manager.log_create(
+                page_type=page_type,
+                page_name=page.name,
+                sources=sources,
+            )
+
         return page
 
     def update_page(
@@ -261,6 +292,16 @@ class PageManager:
 
         # Update registry
         self.registry.update(page)
+
+        # Auto-update index and log
+        if self.auto_update_index:
+            self.index_manager.update()
+        if self.auto_log:
+            self.log_manager.log_update(
+                page_name=page.name,
+                sources_added=sources,
+                related_added=related,
+            )
 
         return page
 
@@ -375,4 +416,16 @@ class PageManager:
         if file_path.exists():
             file_path.unlink()
 
-        return self.registry.delete(name)
+        result = self.registry.delete(name)
+
+        # Auto-update index and log
+        if result:
+            if self.auto_update_index:
+                self.index_manager.update()
+            if self.auto_log:
+                self.log_manager.log_delete(
+                    page_type=page.page_type,
+                    page_name=page.name,
+                )
+
+        return result
