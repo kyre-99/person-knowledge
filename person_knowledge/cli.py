@@ -576,5 +576,40 @@ def serve_cmd(path: str) -> None:
         click.echo("Install with: uv sync --extra mcp")
 
 
+@main.command("lint")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def lint_cmd(path: str) -> None:
+    """Run health checks on the wiki."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    from .lint import WikiLinter
+    linter = WikiLinter(wiki_path)
+    result = linter.lint()
+
+    # Display results
+    if result.is_healthy:
+        click.echo("✓ Wiki is healthy!")
+    else:
+        click.echo("✗ Issues found:")
+
+    click.echo(f"\nChecked {result.pages_checked} pages, {result.sources_checked} sources")
+    click.echo(f"Found {len(result.issues)} issues ({len(result.errors)} errors, {len(result.warnings)} warnings)")
+
+    if result.issues:
+        click.echo("\nIssues:")
+        for issue in result.issues:
+            severity = issue.severity.value.upper()
+            click.echo(f"  [{severity}] {issue.type.value}: {issue.message}")
+            if issue.location:
+                click.echo(f"    Location: {issue.location}")
+            if issue.suggestion:
+                click.echo(f"    Suggestion: {issue.suggestion}")
+
+
 if __name__ == "__main__":
     main()

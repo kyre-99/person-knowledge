@@ -10,6 +10,7 @@ from mcp.types import Tool, TextContent
 from .core import WikiStorage, SourceManager
 from .wiki import PageManager, IndexManager, LogManager, KnowledgeGraph
 from .fetch import WebFetcher, PDFParser
+from .lint import WikiLinter
 
 
 class WikiMCPServer:
@@ -289,6 +290,14 @@ class WikiMCPServer:
                         "properties": {}
                     }
                 ),
+                Tool(
+                    name="wiki_lint",
+                    description="Run health checks on the wiki",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {}
+                    }
+                ),
             ]
 
         @self.server.call_tool()
@@ -377,6 +386,9 @@ class WikiMCPServer:
 
         elif name == "wiki_graph_orphans":
             return self._graph_orphans()
+
+        elif name == "wiki_lint":
+            return self._lint()
 
         else:
             return f"Unknown tool: {name}"
@@ -612,6 +624,33 @@ class WikiMCPServer:
             return "\n".join(lines)
         except ImportError:
             return "Error: NetworkX not installed"
+
+    def _lint(self) -> str:
+        """Run lint checks."""
+        linter = WikiLinter(self.wiki_path)
+        result = linter.lint()
+
+        lines = [
+            f"Wiki Health Check: {'✓ Healthy' if result.is_healthy else '✗ Issues Found'}",
+            "",
+            f"Checked {result.pages_checked} pages, {result.sources_checked} sources",
+            f"Found {len(result.issues)} issues ({len(result.errors)} errors, {len(result.warnings)} warnings)",
+        ]
+
+        if result.issues:
+            lines.append("")
+            lines.append("Issues:")
+            for issue in result.issues[:20]:  # Limit to 20 issues
+                lines.append(f"  [{issue.severity.value}] {issue.type.value}: {issue.message}")
+                if issue.location:
+                    lines.append(f"    Location: {issue.location}")
+                if issue.suggestion:
+                    lines.append(f"    Suggestion: {issue.suggestion}")
+
+            if len(result.issues) > 20:
+                lines.append(f"  ... and {len(result.issues) - 20} more issues")
+
+        return "\n".join(lines)
 
     def run(self) -> None:
         """Run the MCP server."""
