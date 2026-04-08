@@ -8,7 +8,7 @@ from mcp.server import Server
 from mcp.types import Tool, TextContent
 
 from .core import WikiStorage, SourceManager
-from .wiki import PageManager, IndexManager, LogManager
+from .wiki import PageManager, IndexManager, LogManager, KnowledgeGraph
 from .fetch import WebFetcher, PDFParser
 
 
@@ -22,6 +22,7 @@ class WikiMCPServer:
         self.page_manager = PageManager(wiki_path)
         self.index_manager = IndexManager(wiki_path)
         self.log_manager = LogManager(wiki_path)
+        self.graph = KnowledgeGraph(wiki_path)
 
         # Create MCP server instance
         self.server = Server("person-knowledge")
@@ -221,6 +222,73 @@ class WikiMCPServer:
                         "properties": {}
                     }
                 ),
+                Tool(
+                    name="wiki_graph_build",
+                    description="Build or rebuild the knowledge graph",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {}
+                    }
+                ),
+                Tool(
+                    name="wiki_graph_neighbors",
+                    description="Get neighboring nodes in the graph",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "node_id": {
+                                "type": "string",
+                                "description": "Node ID (e.g., person--john-doe)"
+                            },
+                            "depth": {
+                                "type": "integer",
+                                "description": "Depth to search (default: 1)",
+                                "default": 1
+                            }
+                        },
+                        "required": ["node_id"]
+                    }
+                ),
+                Tool(
+                    name="wiki_graph_path",
+                    description="Find path between two nodes",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "source": {
+                                "type": "string",
+                                "description": "Source node ID"
+                            },
+                            "target": {
+                                "type": "string",
+                                "description": "Target node ID"
+                            }
+                        },
+                        "required": ["source", "target"]
+                    }
+                ),
+                Tool(
+                    name="wiki_graph_hubs",
+                    description="Get hub nodes (highly connected)",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "limit": {
+                                "type": "integer",
+                                "description": "Number of hubs to return (default: 10)",
+                                "default": 10
+                            }
+                        }
+                    }
+                ),
+                Tool(
+                    name="wiki_graph_orphans",
+                    description="Get orphan nodes (no connections)",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {}
+                    }
+                ),
             ]
 
         @self.server.call_tool()
@@ -288,6 +356,27 @@ class WikiMCPServer:
 
         elif name == "wiki_status":
             return self._get_status()
+
+        elif name == "wiki_graph_build":
+            return self._graph_build()
+
+        elif name == "wiki_graph_neighbors":
+            return self._graph_neighbors(
+                node_id=arguments.get("node_id", ""),
+                depth=arguments.get("depth", 1),
+            )
+
+        elif name == "wiki_graph_path":
+            return self._graph_path(
+                source=arguments.get("source", ""),
+                target=arguments.get("target", ""),
+            )
+
+        elif name == "wiki_graph_hubs":
+            return self._graph_hubs(limit=arguments.get("limit", 10))
+
+        elif name == "wiki_graph_orphans":
+            return self._graph_orphans()
 
         else:
             return f"Unknown tool: {name}"
@@ -456,6 +545,73 @@ class WikiMCPServer:
             f"Last updated: {manifest.get('last_updated', 'N/A')}",
         ]
         return "\n".join(lines)
+
+    def _graph_build(self) -> str:
+        """Build knowledge graph."""
+        try:
+            self.graph.build()
+            stats = self.graph.get_stats()
+            return f"Graph built.\nNodes: {stats['nodes']}\nEdges: {stats['edges']}\nDensity: {stats['density']}"
+        except ImportError:
+            return "Error: NetworkX not installed. Install with: uv sync --extra graph"
+
+    def _graph_neighbors(self, node_id: str, depth: int) -> str:
+        """Get graph neighbors."""
+        try:
+            neighbors = self.graph.get_neighbors(node_id, depth)
+            if not neighbors:
+                return f"No neighbors found for: {node_id}"
+
+            lines = [f"Neighbors of {node_id} (depth {depth}):"]
+            for neighbor in neighbors:
+                info = self.graph.get_node_info(neighbor)
+                if info:
+                    lines.append(f"  - {neighbor} ({info['type']})")
+            return "\n".join(lines)
+        except ImportError:
+            return "Error: NetworkX not installed"
+
+    def _graph_path(self, source: str, target: str) -> str:
+        """Find path between nodes."""
+        try:
+            path = self.graph.find_path(source, target)
+            if not path:
+                return f"No path found between {source} and {target}"
+
+            lines = [f"Path from {source} to {target}:"]
+            for i, node in enumerate(path):
+                lines.append(f"  {i + 1}. {node}")
+            return "\n".join(lines)
+        except ImportError:
+            return "Error: NetworkX not installed"
+
+    def _graph_hubs(self, limit: int) -> str:
+        """Get hub nodes."""
+        try:
+            hubs = self.graph.get_hubs(limit)
+            if not hubs:
+                return "No hub nodes found."
+
+            lines = [f"Top {len(hubs)} hub nodes:"]
+            for hub in hubs:
+                lines.append(f"  - {hub['id']} ({hub['connections']} connections, centrality: {hub['centrality']})")
+            return "\n".join(lines)
+        except ImportError:
+            return "Error: NetworkX not installed"
+
+    def _graph_orphans(self) -> str:
+        """Get orphan nodes."""
+        try:
+            orphans = self.graph.get_orphans()
+            if not orphans:
+                return "No orphan nodes found."
+
+            lines = [f"Orphan nodes ({len(orphans)}):"]
+            for node in orphans:
+                lines.append(f"  - {node}")
+            return "\n".join(lines)
+        except ImportError:
+            return "Error: NetworkX not installed"
 
     def run(self) -> None:
         """Run the MCP server."""
