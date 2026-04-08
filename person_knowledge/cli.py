@@ -1,0 +1,352 @@
+"""CLI commands for person-knowledge wiki management."""
+
+import click
+from pathlib import Path
+from typing import Optional
+
+from .core import WikiStorage, WikiConfig, SourceManager
+
+
+@click.group()
+@click.version_option(version="0.1.0")
+def main() -> None:
+    """Person-Knowledge: LLM-driven personal knowledge management system."""
+    pass
+
+
+@main.command()
+@click.option("--path", "-p", default="./wiki", help="Path to create wiki directory")
+def init(path: str) -> None:
+    """Initialize a new wiki directory with proper structure."""
+    wiki_path = Path(path).resolve()
+
+    if wiki_path.exists():
+        storage = WikiStorage(wiki_path)
+        if storage.is_initialized():
+            click.echo(f"Wiki already initialized at {wiki_path}")
+            return
+        else:
+            click.echo(f"Directory exists at {wiki_path}, initializing wiki structure...")
+
+    storage = WikiStorage(wiki_path)
+    storage.initialize()
+
+    # Initialize config
+    config = WikiConfig(wiki_path)
+    config.load()
+    config.save()
+
+    click.echo(f"Wiki initialized at {wiki_path}")
+    click.echo("\nStructure created:")
+    click.echo("  raw/          - Source documents (articles, papers, notes, docs)")
+    click.echo("  wiki/         - Wiki pages (entities, topics, comparisons)")
+    click.echo("  .wiki/        - System config and metadata")
+    click.echo("\nNext steps:")
+    click.echo("  wiki sources list --path {path}    # List sources")
+    click.echo("  wiki fetch <url> --path {path}     # Add web article")
+    click.echo(f"  Open {wiki_path} in Obsidian to browse your wiki")
+
+
+@main.command("status")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def status_cmd(path: str) -> None:
+    """Show wiki status and statistics."""
+    wiki_path = Path(path).resolve()
+
+    storage = WikiStorage(wiki_path)
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    manifest = storage.get_manifest()
+    source_count = storage.count_sources()
+    page_counts = storage.count_pages()
+
+    total_pages = sum(page_counts.values())
+
+    click.echo(f"Wiki: {wiki_path}")
+    click.echo(f"\nStatistics:")
+    click.echo(f"  Sources:     {source_count}")
+    click.echo(f"  Pages:       {total_pages}")
+    click.echo(f"    Entities:  {page_counts['entities']}")
+    click.echo(f"    Topics:    {page_counts['topics']}")
+    click.echo(f"    Comparisons: {page_counts['comparisons']}")
+    click.echo(f"\nLast updated: {manifest.get('last_updated', 'N/A')}")
+
+    if source_count == 0:
+        click.echo("\nNo sources yet. Add sources with:")
+        click.echo("  wiki fetch <url> --path {path}")
+        click.echo("  wiki parse-pdf <file> --path {path}")
+
+
+# Placeholder for future commands
+@main.group("sources")
+def sources_group() -> None:
+    """Manage source documents."""
+    pass
+
+
+@sources_group.command("list")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--type", "-t", type=click.Choice(["article", "paper", "note", "docs"]), help="Filter by type")
+def sources_list(path: str, type: Optional[str]) -> None:
+    """List all sources."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = SourceManager(wiki_path)
+    sources = manager.registry.list(source_type=type)
+
+    if not sources:
+        click.echo("No sources found.")
+        if type:
+            click.echo(f"Filter: {type}")
+        return
+
+    click.echo(f"Sources ({len(sources)}):")
+    for source in sources:
+        click.echo(f"  [{source.source_type}] {source.id}: {source.title}")
+
+
+@sources_group.command("show")
+@click.argument("source_id")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def source_show(source_id: str, path: str) -> None:
+    """Show details of a specific source."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = SourceManager(wiki_path)
+    source = manager.registry.get(source_id)
+
+    if not source:
+        click.echo(f"Source not found: {source_id}")
+        return
+
+    # Display source info
+    click.echo(f"Source: {source_id}")
+    click.echo(f"  Type: {source.source_type}")
+    click.echo(f"  Title: {source.title}")
+    click.echo(f"  Path: {source.path}")
+    click.echo(f"  URL: {source.source_url or 'N/A'}")
+    click.echo(f"  Captured: {source.captured_at}")
+    click.echo(f"  SHA256: {source.sha256}")
+    if source.tags:
+        click.echo(f"  Tags: {', '.join(source.tags)}")
+
+    # Read source file content
+    content = manager.read_source(source_id)
+    if content:
+        click.echo(f"\n--- Content preview ---")
+        preview = content[:500] if len(content) > 500 else content
+        click.echo(preview)
+        if len(content) > 500:
+            click.echo(f"\n... ({len(content)} total characters)")
+
+
+@main.command("add-note")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--title", "-t", required=True, help="Note title")
+@click.option("--content", "-c", default="", help="Note content")
+@click.option("--tags", help="Comma-separated tags")
+def add_note(path: str, title: str, content: str, tags: Optional[str]) -> None:
+    """Add a personal note to the wiki."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    manager = SourceManager(wiki_path)
+    tag_list = [t.strip() for t in tags.split(",")] if tags else []
+
+    # If no content provided, create minimal content
+    if not content:
+        content = f"# {title}\n\n"
+
+    source = manager.create_source_file(
+        source_type="note",
+        title=title,
+        content=content,
+        tags=tag_list,
+    )
+
+    click.echo(f"Note added: {source.id}")
+    click.echo(f"  Title: {source.title}")
+    click.echo(f"  Path: {source.path}")
+
+
+@main.command("add-docs")
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--url", "-u", help="Original URL if available")
+def add_docs(file_path: str, path: str, url: Optional[str]) -> None:
+    """Add a technical documentation file to the wiki."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    manager = SourceManager(wiki_path)
+    source_file = Path(file_path).resolve()
+
+    source = manager.add_existing_file(
+        file_path=source_file,
+        source_type="docs",
+        source_url=url,
+    )
+
+    click.echo(f"Documentation added: {source.id}")
+    click.echo(f"  Title: {source.title}")
+    click.echo(f"  Path: {source.path}")
+
+
+@main.command("fetch")
+@click.argument("url")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--title", "-t", help="Override title (auto-detected by default)")
+def fetch_url_cmd(url: str, path: str, title: Optional[str]) -> None:
+    """Fetch a web page and add it as a source."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    # Import fetcher
+    try:
+        from .fetch.web import WebFetcher
+    except ImportError:
+        click.echo("Error: scrapling not installed")
+        click.echo("Install with: uv sync --extra fetch")
+        return
+
+    click.echo(f"Fetching: {url}")
+
+    # Fetch content
+    fetcher = WebFetcher(download_images=True)
+    fetched_title, markdown, images = fetcher.fetch(url)
+
+    # Use override title if provided
+    final_title = title or fetched_title
+
+    click.echo(f"Title: {final_title}")
+    click.echo(f"Images found: {len(images)}")
+
+    # Download images
+    if images:
+        images_dir = wiki_path / "raw" / "images"
+        url_to_local = fetcher.download_images(images, images_dir)
+        click.echo(f"Images downloaded: {len(url_to_local)}")
+
+        # Replace URLs in markdown
+        markdown = fetcher.replace_image_urls(markdown, url_to_local)
+
+    # Add to wiki
+    manager = SourceManager(wiki_path)
+    source = manager.create_source_file(
+        source_type="article",
+        title=final_title,
+        content=markdown,
+        source_url=url,
+    )
+
+    click.echo(f"Article added: {source.id}")
+    click.echo(f"  Path: {source.path}")
+
+
+# Placeholder groups for future commands
+@main.group("pages")
+def pages_group() -> None:
+    """Manage wiki pages."""
+    pass
+
+
+@pages_group.command("list")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--type", "-t", type=click.Choice(["entity", "topic", "comparison"]), help="Filter by type")
+def pages_list(path: str, type: Optional[str]) -> None:
+    """List all wiki pages."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    pages = []
+
+    # Scan wiki directories
+    categories = ["entities", "topics", "comparisons"]
+    type_map = {"entities": "entity", "topics": "topic", "comparisons": "comparison"}
+
+    for category in categories:
+        if type and type_map[category] != type:
+            continue
+        category_path = storage.wiki_content_path / category
+        if category_path.exists():
+            for md_file in category_path.glob("*.md"):
+                if md_file.name in ("index.md", "log.md"):
+                    continue
+                pages.append({
+                    "name": md_file.stem,
+                    "type": type_map[category],
+                    "path": str(md_file.relative_to(wiki_path)),
+                })
+
+    if not pages:
+        click.echo("No pages found.")
+        return
+
+    click.echo(f"Pages ({len(pages)}):")
+    for page in sorted(pages, key=lambda p: p["name"]):
+        click.echo(f"  [{page['type']}] {page['name']}")
+
+
+@pages_group.command("show")
+@click.argument("name")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def page_show(name: str, path: str) -> None:
+    """Show content of a wiki page."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    # Find page by name
+    categories = ["entities", "topics", "comparisons"]
+    found_path = None
+
+    for category in categories:
+        possible_path = storage.wiki_content_path / category / f"{name}.md"
+        if possible_path.exists():
+            found_path = possible_path
+            break
+
+    if not found_path:
+        click.echo(f"Page not found: {name}")
+        return
+
+    click.echo(found_path.read_text())
+
+
+if __name__ == "__main__":
+    main()
