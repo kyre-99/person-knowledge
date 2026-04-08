@@ -552,5 +552,29 @@ def log_view_cmd(path: str, limit: int) -> None:
         click.echo(f"  {entry}")
 
 
+@main.command("serve")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def serve_cmd(path: str) -> None:
+    """Start the MCP server for Claude Code integration."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    # Import and run MCP server
+    try:
+        from .mcp_server import create_mcp_server
+        click.echo(f"Starting MCP server for wiki at {wiki_path}")
+        click.echo("Press Ctrl+C to stop")
+        server = create_mcp_server(wiki_path)
+        server.run()
+    except ImportError:
+        click.echo("Error: MCP not installed")
+        click.echo("Install with: uv sync --extra mcp")
+
+
 if __name__ == "__main__":
     main()
