@@ -1,9 +1,10 @@
 """PDF parsing module for academic papers."""
 
-import hashlib
 import re
 from pathlib import Path
 from typing import Optional
+
+from person_knowledge.utils import slugify
 
 # PDF parsing imports - optional dependencies
 try:
@@ -204,19 +205,11 @@ def parse_pdf(
             pass
 
     # Generate filename from title
-    slug = _slugify(title)
-    filename = f"{slug}.md"
+    title_slug = slugify(title)
+    filename = f"{title_slug}.md"
     file_path = output_dir / filename
 
     # Write file
     file_path.write_text(markdown)
 
     return title, str(file_path)
-
-
-def _slugify(text: str) -> str:
-    """Convert text to URL-safe slug."""
-    slug = text.lower()
-    slug = slug.replace(" ", "-")
-    slug = "".join(c for c in slug if c.isalnum() or c in "-_")
-    return slug[:50]

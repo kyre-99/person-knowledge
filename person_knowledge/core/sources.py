@@ -1,12 +1,13 @@
 """Source management: registry, metadata, and file operations."""
 
 import json
-import hashlib
 import yaml
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 from dataclasses import dataclass, asdict
+
+from ..utils import slugify, calculate_sha256, format_timestamp, generate_id
 
 
 @dataclass
@@ -110,24 +111,10 @@ class SourceManager:
         self.raw_path = wiki_path / "raw"
         self.registry = SourceRegistry(wiki_path)
 
-    def calculate_sha256(self, content: str) -> str:
-        """Calculate SHA256 hash of content."""
-        return hashlib.sha256(content.encode()).hexdigest()
-
     def calculate_file_sha256(self, file_path: Path) -> str:
         """Calculate SHA256 hash of file content."""
         content = file_path.read_text()
-        return self.calculate_sha256(content)
-
-    def slugify(self, text: str) -> str:
-        """Convert text to URL-safe slug for filename."""
-        # Simple slugify: lowercase, replace spaces with dashes, remove special chars
-        slug = text.lower()
-        slug = slug.replace(" ", "-")
-        # Remove characters that are not alphanumeric, dash, or underscore
-        slug = "".join(c for c in slug if c.isalnum() or c in "-_")
-        # Limit length
-        return slug[:50]
+        return calculate_sha256(content)
 
     def create_source_file(
         self,
@@ -143,12 +130,12 @@ class SourceManager:
         source_dir = self.raw_path / dir_name
 
         # Generate filename and path
-        slug = self.slugify(title)
-        filename = f"{slug}.md"
+        source_slug = slugify(title)
+        filename = f"{source_slug}.md"
         file_path = source_dir / filename
 
         # Calculate hash
-        sha256 = self.calculate_sha256(content)
+        sha256 = calculate_sha256(content)
 
         # Check for duplicate
         existing = self.registry.get_by_sha256(sha256)
@@ -160,7 +147,7 @@ class SourceManager:
             "source_type": source_type,
             "source_url": source_url,
             "title": title,
-            "captured_at": datetime.now().strftime("%Y-%m-%d"),
+            "captured_at": format_timestamp(),
             "tags": tags or [],
             "sha256": sha256,
         }

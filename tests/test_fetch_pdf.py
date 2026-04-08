@@ -3,25 +3,7 @@
 from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 
-from person_knowledge.fetch.pdf import PDFParser, _slugify
-
-
-class TestSlugify:
-    """Tests for PDF slugify helper."""
-
-    def test_slugify_simple(self) -> None:
-        """Test simple slugify."""
-        assert _slugify("Research Paper") == "research-paper"
-
-    def test_slugify_special_chars(self) -> None:
-        """Test slugify removes special chars."""
-        assert _slugify("Paper: A Study!") == "paper-a-study"
-
-    def test_slugify_truncates(self) -> None:
-        """Test slugify truncates long titles."""
-        long_title = "A Very Long Research Paper Title That Should Be Truncated"
-        result = _slugify(long_title)
-        assert len(result) <= 50
+from person_knowledge.fetch.pdf import PDFParser
 
 
 class TestPDFParser:

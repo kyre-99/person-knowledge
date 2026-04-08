@@ -8,6 +8,13 @@ from typing import Any, Optional
 from dataclasses import dataclass, asdict
 
 from person_knowledge.core.sources import Source, SourceRegistry
+from person_knowledge.utils import (
+    slugify,
+    format_timestamp,
+    format_frontmatter,
+    parse_frontmatter as parse_yaml_frontmatter,
+    obsidian_link,
+)
 
 
 @dataclass
@@ -137,23 +144,16 @@ class PageManager:
             self._log_manager = LogManager(self.wiki_path)
         return self._log_manager
 
-    def slugify(self, text: str) -> str:
-        """Convert text to URL-safe slug."""
-        slug = text.lower()
-        slug = slug.replace(" ", "-")
-        slug = "".join(c for c in slug if c.isalnum() or c in "-_")
-        return slug[:50]
-
     def page_name(self, page_type: str, title: str, entity_type: Optional[str] = None) -> str:
         """Generate page name with prefix."""
-        slug = self.slugify(title)
+        page_slug = slugify(title)
         if page_type == "entity" and entity_type:
-            return f"{entity_type}--{slug}"
+            return f"{entity_type}--{page_slug}"
         elif page_type == "topic":
-            return f"topic--{slug}"
+            return f"topic--{page_slug}"
         elif page_type == "comparison":
-            return f"comparison--{slug}"
-        return slug
+            return f"comparison--{page_slug}"
+        return page_slug
 
     def create_page(
         self,

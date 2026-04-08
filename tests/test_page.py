@@ -142,14 +142,6 @@ class TestPageManager:
         assert manager.wiki_path == temp_dir
         assert manager.wiki_content_path == temp_dir / "wiki"
 
-    def test_slugify(self, temp_dir: Path) -> None:
-        """Test slugify function."""
-        manager = PageManager(temp_dir)
-
-        assert manager.slugify("John Doe") == "john-doe"
-        assert manager.slugify("Machine Learning") == "machine-learning"
-        assert manager.slugify("AI Research!") == "ai-research"
-
     def test_page_name(self, temp_dir: Path) -> None:
         """Test page name generation."""
         manager = PageManager(temp_dir)

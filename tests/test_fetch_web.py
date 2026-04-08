@@ -3,26 +3,7 @@
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from person_knowledge.fetch.web import WebFetcher, _slugify
-
-
-class TestSlugify:
-    """Tests for slugify helper."""
-
-    def test_slugify_simple(self) -> None:
-        """Test simple slugify."""
-        assert _slugify("Hello World") == "hello-world"
-
-    def test_slugify_special_chars(self) -> None:
-        """Test slugify removes special chars."""
-        assert _slugify("Test Article!") == "test-article"
-        assert _slugify("Title with (parentheses)") == "title-with-parentheses"
-
-    def test_slugify_truncates(self) -> None:
-        """Test slugify truncates long titles."""
-        long_title = "This is a very long title that should be truncated to fit the limit"
-        result = _slugify(long_title)
-        assert len(result) <= 50
+from person_knowledge.fetch.web import WebFetcher
 
 
 class TestWebFetcher:

@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
+from person_knowledge.utils import slugify
+
 try:
     from scrapling import Fetcher, StealthyFetcher
     HAS_SCRAPLING = True
@@ -227,19 +229,11 @@ def fetch_url(
     markdown = fetcher.replace_image_urls(markdown, url_to_local)
 
     # Generate filename from title
-    slug = _slugify(title)
-    filename = f"{slug}.md"
+    web_slug = slugify(title)
+    filename = f"{web_slug}.md"
     file_path = output_dir / filename
 
     # Write file
     file_path.write_text(markdown)
 
     return title, str(file_path)
-
-
-def _slugify(text: str) -> str:
-    """Convert text to URL-safe slug."""
-    slug = text.lower()
-    slug = slug.replace(" ", "-")
-    slug = "".join(c for c in slug if c.isalnum() or c in "-_")
-    return slug[:50]

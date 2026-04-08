@@ -184,25 +184,6 @@ class TestSourceRegistry:
 class TestSourceManager:
     """Tests for SourceManager."""
 
-    def test_calculate_sha256(self, wiki_dir: Path) -> None:
-        """Test SHA256 calculation."""
-        manager = SourceManager(wiki_dir)
-
-        hash1 = manager.calculate_sha256("test content")
-        hash2 = manager.calculate_sha256("test content")
-        hash3 = manager.calculate_sha256("different content")
-
-        assert hash1 == hash2  # Same content = same hash
-        assert hash1 != hash3  # Different content = different hash
-
-    def test_slugify(self, wiki_dir: Path) -> None:
-        """Test slugify function."""
-        manager = SourceManager(wiki_dir)
-
-        assert manager.slugify("Hello World") == "hello-world"
-        assert manager.slugify("Test Article!") == "test-article"
-        assert manager.slugify("A Very Long Title That Should Be Truncated") == "a-very-long-title-that-should-be-truncated"
-
     def test_create_source_file(self, wiki_dir: Path) -> None:
         """Test creating source file."""
         manager = SourceManager(wiki_dir)
@@ -229,10 +210,12 @@ class TestSourceManager:
 
     def test_create_source_file_duplicate(self, wiki_dir: Path) -> None:
         """Test creating duplicate source file."""
+        from person_knowledge.utils import calculate_sha256
+
         manager = SourceManager(wiki_dir)
 
         content = "# Test\n\nSame content"
-        sha256 = manager.calculate_sha256(content)
+        sha256 = calculate_sha256(content)
 
         source1 = manager.create_source_file(
             source_type="article",
