@@ -17,6 +17,21 @@ from person_knowledge.utils import (
 )
 
 
+class EventType:
+    """Types of wiki events."""
+    PAGE_CREATED = "page_created"
+    PAGE_UPDATED = "page_updated"
+    PAGE_DELETED = "page_deleted"
+
+
+class WikiEvent:
+    """Event emitted by wiki operations."""
+
+    def __init__(self, event_type: str, data: dict):
+        self.type = event_type
+        self.data = data
+
+
 @dataclass
 class WikiPage:
     """Represents a wiki page (entity or topic)."""
@@ -117,13 +132,20 @@ class PageManager:
         "comparison": "comparisons",
     }
 
-    def __init__(self, wiki_path: Path, auto_update_index: bool = True, auto_log: bool = True):
+    def __init__(
+        self,
+        wiki_path: Path,
+        auto_update_index: bool = True,
+        auto_log: bool = True,
+        on_event: Optional[callable] = None,
+    ):
         self.wiki_path = wiki_path
         self.wiki_content_path = wiki_path / "wiki"
         self.registry = PageRegistry(wiki_path)
         self.source_registry = SourceRegistry(wiki_path)
         self.auto_update_index = auto_update_index
         self.auto_log = auto_log
+        self.on_event = on_event
         # Lazy load index and log managers
         self._index_manager = None
         self._log_manager = None
@@ -226,6 +248,13 @@ class PageManager:
         # Add to registry
         self.registry.add(page)
 
+        # Emit event
+        if self.on_event:
+            self.on_event(WikiEvent(
+                EventType.PAGE_CREATED,
+                {"page_name": page.name, "page_type": page_type, "entity_type": entity_type},
+            ))
+
         # Auto-update index and log
         if self.auto_update_index:
             self.index_manager.update()
@@ -292,6 +321,13 @@ class PageManager:
 
         # Update registry
         self.registry.update(page)
+
+        # Emit event
+        if self.on_event:
+            self.on_event(WikiEvent(
+                EventType.PAGE_UPDATED,
+                {"page_name": page.name, "sources_added": sources, "related_added": related},
+            ))
 
         # Auto-update index and log
         if self.auto_update_index:
@@ -418,8 +454,13 @@ class PageManager:
 
         result = self.registry.delete(name)
 
-        # Auto-update index and log
+        # Emit event and auto-update
         if result:
+            if self.on_event:
+                self.on_event(WikiEvent(
+                    EventType.PAGE_DELETED,
+                    {"page_name": page.name, "page_type": page.page_type},
+                ))
             if self.auto_update_index:
                 self.index_manager.update()
             if self.auto_log:
