@@ -1,0 +1,41 @@
+{#- Comparison page template -#}
+# {{ title }}
+
+> Comparison · {{ sources | length }} source(s)
+
+## Overview
+
+[Overview placeholder - what is being compared]
+
+## Comparison
+
+| Aspect | {{ entity_a | default("Entity A") }} | {{ entity_b | default("Entity B") }} |
+|--------|-----------|-----------|
+| [Aspect placeholder] | [Value A] | [Value B] |
+
+## Key Differences
+
+- [Key difference placeholder]
+
+## Key Similarities
+
+- [Key similarity placeholder]
+
+{% if sources %}
+## Sources
+
+{% for source in sources %}
+- {{ source.link }} - {{ source.title }}
+{% endfor %}
+{% endif %}
+
+## Related
+
+- [[related-placeholder]]
+
+{% if extra_content %}
+{{ extra_content }}
+{% endif %}
+
+---
+*See [[index]] for navigation*

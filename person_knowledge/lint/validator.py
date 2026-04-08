@@ -27,6 +27,11 @@ class LintIssueType(str, Enum):
     INVALID_FRONTMATTER = "invalid_frontmatter"
     DUPLICATE_ID = "duplicate_id"
     MISSING_INDEX = "missing_index"
+    # Extended lint types (Phase 2+)
+    STALE_INFO = "stale_info"  # Page not updated for N days
+    CONTENT_CONFLICT = "content_conflict"  # Conflicting information across sources
+    MISSING_CLASSIFICATION = "missing_classification"  # Entity missing entity_type
+    REDUNDANT_PAGE = "redundant_page"  # Similar content across pages
 
 
 @dataclass
@@ -94,8 +99,13 @@ class WikiLinter:
         self.index_manager = IndexManager(wiki_path)
         self.graph = KnowledgeGraph(wiki_path)
 
-    def lint(self) -> LintResult:
-        """Run all lint checks."""
+    def lint(self, extended: bool = False, stale_days: int = 90) -> LintResult:
+        """Run lint checks.
+
+        Args:
+            extended: Run extended checks (stale info, conflicts, etc.)
+            stale_days: Days threshold for stale info check (default: 90)
+        """
         result = LintResult()
 
         if not self.storage.is_initialized():
@@ -107,12 +117,19 @@ class WikiLinter:
             ))
             return result
 
-        # Run checks
+        # Run core checks
         self._check_orphan_pages(result)
         self._check_missing_pages(result)
         self._check_broken_links(result)
         self._check_empty_pages(result)
         self._check_frontmatter(result)
+
+        # Run extended checks if requested
+        if extended:
+            self._check_stale_info(result, stale_days)
+            self._check_missing_classification(result)
+            self._check_content_conflicts(result)
+            self._check_redundant_pages(result)
 
         # Update counts
         result.pages_checked = len(self.page_manager.list_pages())
@@ -297,3 +314,120 @@ class WikiLinter:
                     location=page.name,
                     suggestion="Fix YAML syntax in frontmatter",
                 ))
+
+    # ========================================
+    # Extended Lint Checks (Phase 2+)
+    # ========================================
+
+    def _check_stale_info(self, result: LintResult, days: int) -> None:
+        """Check for pages that haven't been updated in a while.
+
+        Args:
+            result: LintResult to add issues to
+            days: Number of days after which a page is considered stale
+        """
+        from datetime import datetime, timedelta
+
+        threshold = datetime.now() - timedelta(days=days)
+        pages = self.page_manager.list_pages()
+
+        for page in pages:
+            try:
+                # Check updated date from frontmatter
+                content = self.page_manager.read_page(page.name)
+                if content:
+                    fm, _ = self.page_manager._parse_frontmatter(content)
+                    updated_str = fm.get("updated")
+
+                    if updated_str:
+                        updated = datetime.strptime(updated_str, "%Y-%m-%d")
+                        if updated < threshold:
+                            result.add_issue(LintIssue(
+                                type=LintIssueType.STALE_INFO,
+                                severity=LintSeverity.INFO,
+                                message=f"Page not updated for {days}+ days: {page.name} (last: {updated_str})",
+                                location=page.name,
+                                suggestion=f"Review and update content if needed",
+                            ))
+            except Exception:
+                # Skip if date parsing fails
+                pass
+
+    def _check_missing_classification(self, result: LintResult) -> None:
+        """Check for entity pages missing entity_type classification."""
+        pages = self.page_manager.list_pages()
+
+        for page in pages:
+            # Only check entity pages
+            if page.page_type != "entity":
+                continue
+
+            # Check if entity_type is set
+            if not page.entity_type:
+                result.add_issue(LintIssue(
+                    type=LintIssueType.MISSING_CLASSIFICATION,
+                    severity=LintSeverity.WARNING,
+                    message=f"Entity page missing classification: {page.name}",
+                    location=page.name,
+                    suggestion="Set entity_type to person, concept, org, or place",
+                ))
+
+    def _check_content_conflicts(self, result: LintResult) -> None:
+        """Check for conflicting information across sources.
+
+        This is a placeholder implementation that checks for
+        obvious conflicts in structured data.
+        """
+        # This would require sophisticated NLP to detect actual conflicts
+        # For now, we check for duplicate sources across pages
+        # which might indicate conflicting coverage
+        pages = self.page_manager.list_pages()
+        source_to_pages: dict[str, list[str]] = {}
+
+        for page in pages:
+            for source_id in page.sources:
+                if source_id not in source_to_pages:
+                    source_to_pages[source_id] = []
+                source_to_pages[source_id].append(page.name)
+
+        # Sources referenced by many different entities might need review
+        for source_id, page_names in source_to_pages.items():
+            if len(page_names) > 3:  # Threshold for potential conflict
+                result.add_issue(LintIssue(
+                    type=LintIssueType.CONTENT_CONFLICT,
+                    severity=LintSeverity.INFO,
+                    message=f"Source {source_id} referenced by {len(page_names)} pages - potential information overlap",
+                    location=source_id,
+                    suggestion="Review if pages have conflicting or complementary information",
+                ))
+
+    def _check_redundant_pages(self, result: LintResult) -> None:
+        """Check for pages with similar or redundant content.
+
+        This is a placeholder implementation that checks for
+        similar page names which might indicate duplicates.
+        """
+        pages = self.page_manager.list_pages()
+        page_names = [p.name for p in pages]
+
+        # Check for very similar names (potential duplicates)
+        for i, name1 in enumerate(page_names):
+            for name2 in page_names[i + 1:]:
+                # Simple similarity: same prefix after type marker
+                parts1 = name1.split("--", 1)
+                parts2 = name2.split("--", 1)
+
+                if len(parts1) > 1 and len(parts2) > 1:
+                    # Compare the actual name part (without type prefix)
+                    slug1 = parts1[1] if len(parts1) > 1 else parts1[0]
+                    slug2 = parts2[1] if len(parts2) > 1 else parts2[0]
+
+                    # Check for high similarity (one is substring of other)
+                    if slug1 != slug2 and (slug1 in slug2 or slug2 in slug1):
+                        result.add_issue(LintIssue(
+                            type=LintIssueType.REDUNDANT_PAGE,
+                            severity=LintSeverity.INFO,
+                            message=f"Potentially redundant pages: {name1} and {name2}",
+                            location=name1,
+                            suggestion="Consider merging or clarifying the distinction between these pages",
+                        ))

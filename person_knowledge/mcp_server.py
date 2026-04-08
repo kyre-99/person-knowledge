@@ -295,7 +295,47 @@ class WikiMCPServer:
                     description="Run health checks on the wiki",
                     inputSchema={
                         "type": "object",
-                        "properties": {}
+                        "properties": {
+                            "extended": {
+                                "type": "boolean",
+                                "description": "Run extended checks (stale info, conflicts, etc.)",
+                                "default": False
+                            },
+                            "stale_days": {
+                                "type": "integer",
+                                "description": "Days threshold for stale info check (default: 90)",
+                                "default": 90
+                            }
+                        }
+                    }
+                ),
+                Tool(
+                    name="wiki_search",
+                    description="Search wiki pages by keyword or semantic similarity",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Search query"
+                            },
+                            "page_type": {
+                                "type": "string",
+                                "enum": ["entity", "topic", "comparison"],
+                                "description": "Filter by page type"
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "description": "Maximum results (default: 10)",
+                                "default": 10
+                            },
+                            "semantic": {
+                                "type": "boolean",
+                                "description": "Use semantic search (requires sentence-transformers)",
+                                "default": False
+                            }
+                        },
+                        "required": ["query"]
                     }
                 ),
             ]
@@ -388,7 +428,18 @@ class WikiMCPServer:
             return self._graph_orphans()
 
         elif name == "wiki_lint":
-            return self._lint()
+            return self._lint(
+                extended=arguments.get("extended", False),
+                stale_days=arguments.get("stale_days", 90),
+            )
+
+        elif name == "wiki_search":
+            return self._search(
+                query=arguments.get("query", ""),
+                page_type=arguments.get("page_type"),
+                limit=arguments.get("limit", 10),
+                semantic=arguments.get("semantic", False),
+            )
 
         else:
             return f"Unknown tool: {name}"
@@ -544,6 +595,11 @@ class WikiMCPServer:
         manifest = self.storage.get_manifest()
         stats = self.index_manager.get_stats()
 
+        # Get cache stats
+        from .core import CacheManager
+        cache_manager = CacheManager(self.wiki_path)
+        cache_stats = cache_manager.get_stats()
+
         lines = [
             f"Wiki: {self.wiki_path}",
             "",
@@ -553,6 +609,10 @@ class WikiMCPServer:
             f"    Entities: {stats['entities']}",
             f"    Topics: {stats['topics']}",
             f"    Comparisons: {stats['comparisons']}",
+            "",
+            f"Cache: {cache_stats['total_entries']} cached sources",
+            f"  Entities extracted: {cache_stats['total_entities_extracted']}",
+            f"  Topics extracted: {cache_stats['total_topics_extracted']}",
             "",
             f"Last updated: {manifest.get('last_updated', 'N/A')}",
         ]
@@ -625,13 +685,19 @@ class WikiMCPServer:
         except ImportError:
             return "Error: NetworkX not installed"
 
-    def _lint(self) -> str:
-        """Run lint checks."""
-        linter = WikiLinter(self.wiki_path)
-        result = linter.lint()
+    def _lint(self, extended: bool = False, stale_days: int = 90) -> str:
+        """Run lint checks.
 
+        Args:
+            extended: Run extended checks (stale info, conflicts, etc.)
+            stale_days: Days threshold for stale info check
+        """
+        linter = WikiLinter(self.wiki_path)
+        result = linter.lint(extended=extended, stale_days=stale_days)
+
+        check_type = "Extended" if extended else "Core"
         lines = [
-            f"Wiki Health Check: {'✓ Healthy' if result.is_healthy else '✗ Issues Found'}",
+            f"Wiki Health Check ({check_type}): {'✓ Healthy' if result.is_healthy else '✗ Issues Found'}",
             "",
             f"Checked {result.pages_checked} pages, {result.sources_checked} sources",
             f"Found {len(result.issues)} issues ({len(result.errors)} errors, {len(result.warnings)} warnings)",
@@ -649,6 +715,51 @@ class WikiMCPServer:
 
             if len(result.issues) > 20:
                 lines.append(f"  ... and {len(result.issues) - 20} more issues")
+
+        return "\n".join(lines)
+
+    def _search(
+        self,
+        query: str,
+        page_type: Optional[str] = None,
+        limit: int = 10,
+        semantic: bool = False,
+    ) -> str:
+        """Search wiki pages.
+
+        Args:
+            query: Search query
+            page_type: Filter by page type
+            limit: Maximum results
+            semantic: Use semantic search
+        """
+        try:
+            if semantic:
+                from .wiki.search import SemanticSearchEngine
+                engine = SemanticSearchEngine(self.wiki_path)
+                if not engine.is_available():
+                    return "Error: Semantic search requires sentence-transformers. Install with: uv sync --extra search"
+            else:
+                from .wiki.search import SearchEngine
+                engine = SearchEngine(self.wiki_path)
+        except ImportError as e:
+            return f"Error: Search not available. {e}\nInstall with: uv sync --extra search"
+
+        results = engine.search(query, page_type=page_type, limit=limit)
+
+        if not results:
+            return f"No results found for: {query}"
+
+        lines = [f"Search results for '{query}' ({len(results)} found):", ""]
+
+        for result in results:
+            lines.append(f"  [{result.page_type}] {result.page_name}")
+            lines.append(f"    Score: {result.score}")
+            lines.append(f"    Title: {result.title}")
+            if result.snippet:
+                snippet = result.snippet[:100] + ("..." if len(result.snippet) > 100 else "")
+                lines.append(f"    Snippet: {snippet}")
+            lines.append("")
 
         return "\n".join(lines)
 

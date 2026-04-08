@@ -254,3 +254,156 @@ class TestLintIntegration:
 
         # Should detect broken link
         assert any(i.type == LintIssueType.BROKEN_LINK for i in result.issues)
+
+
+class TestExtendedLintChecks:
+    """Tests for extended lint checks (Phase 2+)."""
+
+    def test_lint_extended_flag(self, initialized_wiki: Path) -> None:
+        """Test that extended flag works."""
+        linter = WikiLinter(initialized_wiki)
+
+        # Core check
+        result_core = linter.lint(extended=False)
+
+        # Extended check
+        result_extended = linter.lint(extended=True)
+
+        # Extended should run more checks
+        assert result_extended.pages_checked == result_core.pages_checked
+
+    def test_check_stale_info(self, initialized_wiki: Path) -> None:
+        """Test stale info detection."""
+        from datetime import datetime, timedelta
+
+        page_manager = PageManager(initialized_wiki)
+
+        # Create a page with old update date
+        page = page_manager.create_page(
+            page_type="topic",
+            title="Old Topic",
+        )
+
+        # Manually set old date
+        import yaml
+        page_path = initialized_wiki / page.path
+        content = page_path.read_text()
+
+        # Replace date with old date
+        old_date = (datetime.now() - timedelta(days=100)).strftime("%Y-%m-%d")
+        content = content.replace(page.updated, old_date)
+        page_path.write_text(content)
+
+        linter = WikiLinter(initialized_wiki)
+        result = LintResult()
+        linter._check_stale_info(result, days=90)
+
+        # Should detect stale page
+        assert any(i.type == LintIssueType.STALE_INFO for i in result.issues)
+
+    def test_check_missing_classification(self, initialized_wiki: Path) -> None:
+        """Test missing classification detection."""
+        from person_knowledge.wiki.page import WikiPage, PageRegistry
+
+        # Register an entity page without entity_type
+        registry = PageRegistry(initialized_wiki)
+
+        # Create the page file
+        page_path = initialized_wiki / "wiki" / "entities" / "entity--unclassified.md"
+        page_path.parent.mkdir(parents=True, exist_ok=True)
+
+        content = """---
+type: entity
+created: 2026-04-08
+updated: 2026-04-08
+sources: []
+---
+
+# Unclassified Entity
+
+Content here.
+"""
+        page_path.write_text(content)
+
+        # Register the page without entity_type
+        page = WikiPage(
+            name="entity--unclassified",
+            page_type="entity",
+            entity_type=None,  # Missing classification
+            path=str(page_path.relative_to(initialized_wiki)),
+            created="2026-04-08",
+            updated="2026-04-08",
+            sources=[],
+        )
+        registry.add(page)
+
+        linter = WikiLinter(initialized_wiki)
+        result = LintResult()
+        linter._check_missing_classification(result)
+
+        # Should detect missing classification (entity_type)
+        assert any(i.type == LintIssueType.MISSING_CLASSIFICATION for i in result.issues)
+
+    def test_check_content_conflicts(self, initialized_wiki: Path) -> None:
+        """Test content conflict detection."""
+        page_manager = PageManager(initialized_wiki)
+        source_manager = SourceManager(initialized_wiki)
+
+        # Create a source
+        source = source_manager.create_source_file(
+            source_type="article",
+            title="Shared Source",
+            content="Content",
+        )
+
+        # Create multiple pages referencing the same source
+        for i in range(5):
+            page_manager.create_page(
+                page_type="entity",
+                title=f"Entity {i}",
+                entity_type="person",
+                sources=[source.id],
+            )
+
+        linter = WikiLinter(initialized_wiki)
+        result = LintResult()
+        linter._check_content_conflicts(result)
+
+        # Should detect potential conflict (source referenced by many pages)
+        assert any(i.type == LintIssueType.CONTENT_CONFLICT for i in result.issues)
+
+    def test_check_redundant_pages(self, initialized_wiki: Path) -> None:
+        """Test redundant pages detection."""
+        page_manager = PageManager(initialized_wiki)
+
+        # Create pages with similar names
+        page_manager.create_page(
+            page_type="entity",
+            title="Machine Learning",
+            entity_type="concept",
+        )
+        page_manager.create_page(
+            page_type="entity",
+            title="Machine Learning Algorithms",
+            entity_type="concept",
+        )
+
+        linter = WikiLinter(initialized_wiki)
+        result = LintResult()
+        linter._check_redundant_pages(result)
+
+        # Should detect potential redundancy
+        assert any(i.type == LintIssueType.REDUNDANT_PAGE for i in result.issues)
+
+    def test_extended_lint_via_cli(self, initialized_wiki: Path) -> None:
+        """Test extended lint via CLI."""
+        from click.testing import CliRunner
+        from person_knowledge.cli import main
+
+        runner = CliRunner()
+
+        # Run extended lint
+        result = runner.invoke(main, ["lint", "--path", str(initialized_wiki), "--extended"])
+
+        assert result.exit_code == 0
+        assert "Extended check" in result.output

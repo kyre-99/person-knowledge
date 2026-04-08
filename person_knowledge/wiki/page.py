@@ -138,6 +138,7 @@ class PageManager:
         auto_update_index: bool = True,
         auto_log: bool = True,
         on_event: Optional[callable] = None,
+        use_templates: bool = True,
     ):
         self.wiki_path = wiki_path
         self.wiki_content_path = wiki_path / "wiki"
@@ -146,9 +147,11 @@ class PageManager:
         self.auto_update_index = auto_update_index
         self.auto_log = auto_log
         self.on_event = on_event
-        # Lazy load index and log managers
+        self.use_templates = use_templates
+        # Lazy load managers
         self._index_manager = None
         self._log_manager = None
+        self._template_renderer = None
 
     @property
     def index_manager(self):
@@ -165,6 +168,17 @@ class PageManager:
             from .log import LogManager
             self._log_manager = LogManager(self.wiki_path)
         return self._log_manager
+
+    @property
+    def template_renderer(self):
+        """Lazy load TemplateRenderer."""
+        if self._template_renderer is None:
+            from .templates import TemplateRenderer
+            try:
+                self._template_renderer = TemplateRenderer(self.wiki_path)
+            except ImportError:
+                self._template_renderer = None  # Fall back to legacy method
+        return self._template_renderer
 
     def page_name(self, page_type: str, title: str, entity_type: Optional[str] = None) -> str:
         """Generate page name with prefix."""
@@ -365,7 +379,73 @@ class PageManager:
         sources: list[str],
         extra_content: Optional[str] = None,
     ) -> str:
-        """Generate markdown content for a page."""
+        """Generate markdown content for a page.
+
+        Uses Jinja2 templates if available, falls back to legacy method.
+        """
+        # Try to use template renderer
+        if self.use_templates and self.template_renderer:
+            return self._generate_content_with_template(
+                page_type=page_type,
+                title=title,
+                entity_type=entity_type,
+                sources=sources,
+                extra_content=extra_content,
+            )
+
+        # Fall back to legacy method
+        return self._generate_content_legacy(
+            page_type=page_type,
+            title=title,
+            entity_type=entity_type,
+            sources=sources,
+            extra_content=extra_content,
+        )
+
+    def _generate_content_with_template(
+        self,
+        page_type: str,
+        title: str,
+        entity_type: Optional[str],
+        sources: list[str],
+        extra_content: Optional[str] = None,
+    ) -> str:
+        """Generate content using Jinja2 templates."""
+        # Prepare source data for template
+        source_data = []
+        for source_id in sources:
+            source = self.source_registry.get(source_id)
+            if source:
+                source_data.append({
+                    "id": source_id,
+                    "link": self._source_link(source),
+                    "title": source.title,
+                })
+            else:
+                source_data.append({
+                    "id": source_id,
+                    "link": source_id,
+                    "title": f"{source_id} (source not found)",
+                })
+
+        # Render template
+        return self.template_renderer.render(
+            page_type=page_type,
+            title=title,
+            entity_type=entity_type,
+            sources=source_data,
+            extra_content=extra_content,
+        )
+
+    def _generate_content_legacy(
+        self,
+        page_type: str,
+        title: str,
+        entity_type: Optional[str],
+        sources: list[str],
+        extra_content: Optional[str] = None,
+    ) -> str:
+        """Generate markdown content using legacy hardcoded method."""
         parts = []
 
         # Title

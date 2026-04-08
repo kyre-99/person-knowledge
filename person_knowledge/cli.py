@@ -576,9 +576,66 @@ def serve_cmd(path: str) -> None:
         click.echo("Install with: uv sync --extra mcp")
 
 
+@main.command("search")
+@click.argument("query")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--type", "-t", type=click.Choice(["entity", "topic", "comparison"]), help="Filter by page type")
+@click.option("--limit", "-l", default=10, help="Maximum results (default: 10)")
+@click.option("--semantic", "-s", is_flag=True, help="Use semantic search (requires sentence-transformers)")
+def search_cmd(query: str, path: str, type: Optional[str], limit: int, semantic: bool) -> None:
+    """Search wiki pages.
+
+    By default, uses BM25 keyword search. Use --semantic for semantic search.
+    """
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    try:
+        if semantic:
+            from .wiki.search import SemanticSearchEngine
+            engine = SemanticSearchEngine(wiki_path)
+            if not engine.is_available():
+                click.echo("Error: Semantic search not available")
+                click.echo("Install with: uv sync --extra search")
+                return
+        else:
+            from .wiki.search import SearchEngine
+            engine = SearchEngine(wiki_path)
+    except ImportError as e:
+        click.echo(f"Error: {e}")
+        if semantic:
+            click.echo("Install with: uv sync --extra search")
+        else:
+            click.echo("Install with: uv sync --extra search")
+        return
+
+    results = engine.search(query, page_type=type, limit=limit)
+
+    if not results:
+        click.echo(f"No results found for: {query}")
+        return
+
+    click.echo(f"Search results for '{query}' ({len(results)} found):")
+    click.echo()
+
+    for result in results:
+        click.echo(f"  [{result.page_type}] {result.page_name}")
+        click.echo(f"    Score: {result.score}")
+        click.echo(f"    Title: {result.title}")
+        if result.snippet:
+            click.echo(f"    Snippet: {result.snippet[:100]}...")
+        click.echo()
+
+
 @main.command("lint")
 @click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
-def lint_cmd(path: str) -> None:
+@click.option("--extended", "-e", is_flag=True, help="Run extended checks (stale info, conflicts, etc.)")
+@click.option("--stale-days", default=90, help="Days threshold for stale info check (default: 90)")
+def lint_cmd(path: str, extended: bool, stale_days: int) -> None:
     """Run health checks on the wiki."""
     wiki_path = Path(path).resolve()
     storage = WikiStorage(wiki_path)
@@ -589,7 +646,7 @@ def lint_cmd(path: str) -> None:
 
     from .lint import WikiLinter
     linter = WikiLinter(wiki_path)
-    result = linter.lint()
+    result = linter.lint(extended=extended, stale_days=stale_days)
 
     # Display results
     if result.is_healthy:
@@ -597,7 +654,8 @@ def lint_cmd(path: str) -> None:
     else:
         click.echo("✗ Issues found:")
 
-    click.echo(f"\nChecked {result.pages_checked} pages, {result.sources_checked} sources")
+    check_type = "Extended" if extended else "Core"
+    click.echo(f"\n{check_type} check: {result.pages_checked} pages, {result.sources_checked} sources")
     click.echo(f"Found {len(result.issues)} issues ({len(result.errors)} errors, {len(result.warnings)} warnings)")
 
     if result.issues:
@@ -609,6 +667,91 @@ def lint_cmd(path: str) -> None:
                 click.echo(f"    Location: {issue.location}")
             if issue.suggestion:
                 click.echo(f"    Suggestion: {issue.suggestion}")
+
+
+# Cache management commands
+@main.group("cache")
+def cache_group() -> None:
+    """Manage SHA256 cache for source processing."""
+    pass
+
+
+@cache_group.command("status")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def cache_status_cmd(path: str) -> None:
+    """Show cache statistics and status."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    from .core import CacheManager
+    cache_manager = CacheManager(wiki_path)
+    stats = cache_manager.get_stats()
+
+    click.echo(f"Cache Status: {wiki_path}")
+    click.echo(f"\nStatistics:")
+    click.echo(f"  Cached sources: {stats['total_entries']}")
+    click.echo(f"  Entities extracted: {stats['total_entities_extracted']}")
+    click.echo(f"  Topics extracted: {stats['total_topics_extracted']}")
+    click.echo(f"  Pages created: {stats['total_pages_created']}")
+
+    cache_dir = wiki_path / ".wiki" / "cache"
+    if cache_dir.exists():
+        click.echo(f"\nCache directory: {cache_dir}")
+    else:
+        click.echo("\nCache directory not yet created")
+
+
+@cache_group.command("list")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--limit", "-l", default=10, help="Maximum entries to show")
+def cache_list_cmd(path: str, limit: int) -> None:
+    """List cached source entries."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    from .core import CacheManager
+    cache_manager = CacheManager(wiki_path)
+    entries = cache_manager.list_all()
+
+    if not entries:
+        click.echo("No cache entries found.")
+        return
+
+    click.echo(f"Cached sources ({len(entries)}):")
+    for entry in entries[:limit]:
+        click.echo(f"  [{entry.extracted_at}] {entry.source_path}")
+        click.echo(f"    Hash: {entry.source_hash[:16]}...")
+        click.echo(f"    Entities: {len(entry.entities)}, Topics: {len(entry.topics)}")
+
+    if len(entries) > limit:
+        click.echo(f"  ... and {len(entries) - limit} more entries")
+
+
+@cache_group.command("clear")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.confirmation_option(prompt="Are you sure you want to clear all cache entries?")
+def cache_clear_cmd(path: str) -> None:
+    """Clear all cache entries."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    from .core import CacheManager
+    cache_manager = CacheManager(wiki_path)
+    count = cache_manager.clear()
+
+    click.echo(f"Cleared {count} cache entries")
 
 
 if __name__ == "__main__":

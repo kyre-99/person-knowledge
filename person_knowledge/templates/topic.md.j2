@@ -1,0 +1,31 @@
+{#- Topic page template -#}
+# {{ title }}
+
+> Topic · {{ sources | length }} source(s)
+
+## Summary
+
+[Summary placeholder]
+
+## Key Points
+
+- [Key point placeholder]
+
+{% if sources %}
+## Sources
+
+{% for source in sources %}
+- {{ source.link }} - {{ source.title }}
+{% endfor %}
+{% endif %}
+
+## Related
+
+- [[related-placeholder]]
+
+{% if extra_content %}
+{{ extra_content }}
+{% endif %}
+
+---
+*See [[index]] for navigation*
