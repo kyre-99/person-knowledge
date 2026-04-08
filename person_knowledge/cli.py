@@ -271,6 +271,59 @@ def fetch_url_cmd(url: str, path: str, title: Optional[str]) -> None:
     click.echo(f"  Path: {source.path}")
 
 
+@main.command("parse-pdf")
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+@click.option("--title", "-t", help="Override title (auto-detected by default)")
+def parse_pdf_cmd(file_path: str, path: str, title: Optional[str]) -> None:
+    """Parse a PDF file and add it as a source."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    # Import parser
+    try:
+        from .fetch.pdf import PDFParser
+    except ImportError:
+        click.echo("Error: PyMuPDF not installed")
+        click.echo("Install with: uv add pymupdf")
+        return
+
+    pdf_file = Path(file_path).resolve()
+    click.echo(f"Parsing: {pdf_file.name}")
+
+    # Parse PDF
+    parser = PDFParser(extract_images=True)
+    parsed_title, markdown, images = parser.parse(pdf_file)
+
+    # Use override title if provided
+    final_title = title or parsed_title
+
+    click.echo(f"Title: {final_title}")
+    click.echo(f"Images extracted: {len(images)}")
+
+    # Save images
+    if images:
+        images_dir = wiki_path / "raw" / "images"
+        saved_paths = parser.save_images(images, images_dir)
+        click.echo(f"Images saved: {len(saved_paths)}")
+
+    # Add to wiki
+    manager = SourceManager(wiki_path)
+    source = manager.create_source_file(
+        source_type="paper",
+        title=final_title,
+        content=markdown,
+    )
+
+    click.echo(f"Paper added: {source.id}")
+    click.echo(f"  Path: {source.path}")
+
+
 # Placeholder groups for future commands
 @main.group("pages")
 def pages_group() -> None:
