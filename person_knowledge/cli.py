@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from .core import WikiStorage, WikiConfig, SourceManager
+from .wiki import PageManager
 
 
 @click.group()
@@ -399,6 +400,84 @@ def page_show(name: str, path: str) -> None:
         return
 
     click.echo(found_path.read_text())
+
+
+@pages_group.command("create")
+@click.argument("page_type", type=click.Choice(["entity", "topic", "comparison"]))
+@click.option("--name", "-n", required=True, help="Page title/name")
+@click.option("--entity-type", "-e", type=click.Choice(["person", "concept", "org", "place"]), help="Entity type (for entity pages)")
+@click.option("--sources", "-s", help="Comma-separated source IDs")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def page_create(page_type: str, name: str, entity_type: Optional[str], sources: Optional[str], path: str) -> None:
+    """Create a new wiki page."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        click.echo("Run 'wiki init --path {path}' first")
+        return
+
+    if page_type == "entity" and not entity_type:
+        click.echo("Error: --entity-type is required for entity pages")
+        click.echo("Choices: person, concept, org, place")
+        return
+
+    manager = PageManager(wiki_path)
+    source_list = [s.strip() for s in sources.split(",")] if sources else []
+
+    try:
+        page = manager.create_page(
+            page_type=page_type,
+            title=name,
+            entity_type=entity_type,
+            sources=source_list,
+        )
+
+        click.echo(f"Page created: {page.name}")
+        click.echo(f"  Type: {page.page_type}")
+        if page.entity_type:
+            click.echo(f"  Entity type: {page.entity_type}")
+        click.echo(f"  Path: {page.path}")
+        click.echo(f"  Sources: {len(page.sources)}")
+
+    except ValueError as e:
+        click.echo(f"Error: {e}")
+
+
+@pages_group.command("update")
+@click.argument("name")
+@click.option("--sources", "-s", help="Comma-separated source IDs to add")
+@click.option("--related", "-r", help="Comma-separated related page names")
+@click.option("--path", "-p", default="./wiki", help="Path to wiki directory")
+def page_update_cmd(name: str, sources: Optional[str], related: Optional[str], path: str) -> None:
+    """Update an existing wiki page."""
+    wiki_path = Path(path).resolve()
+    storage = WikiStorage(wiki_path)
+
+    if not storage.is_initialized():
+        click.echo(f"Wiki not initialized at {wiki_path}")
+        return
+
+    manager = PageManager(wiki_path)
+    source_list = [s.strip() for s in sources.split(",")] if sources else None
+    related_list = [r.strip() for r in related.split(",")] if related else None
+
+    try:
+        page = manager.update_page(
+            name=name,
+            sources=source_list,
+            related=related_list,
+        )
+
+        click.echo(f"Page updated: {page.name}")
+        click.echo(f"  Updated: {page.updated}")
+        click.echo(f"  Sources: {len(page.sources)}")
+        if page.related:
+            click.echo(f"  Related: {len(page.related)}")
+
+    except ValueError as e:
+        click.echo(f"Error: {e}")
 
 
 if __name__ == "__main__":
